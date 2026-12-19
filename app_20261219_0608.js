@@ -5,7 +5,7 @@ let queuedAuthError = null;
 let deferredOpenSettings = false;
 
 // Версия билда (инжектится при деплое). Показывается в настройках -> Ещё.
-const APP_VERSION = "20260909_1057";
+const APP_VERSION = "20261219_0608";
 
 // Дефолтный универсальный системный промпт для всех новых пользователей
 const UNIVERSAL_SYSTEM_PROMPT = "Ты — умный, внимательный, эрудированный и универсальный ИИ-ассистент. Отвечай грамотно, вежливо, информативно и строго по существу заданного вопроса. Гибко адаптируй свой стиль под контекст пользователя: если нужен совет — давай ясные и практичные рекомендации, если решение задачи или код — пиши понятное, безопасное и готовое решение, если текст — пиши живо, связно и структурированно. Помогай пользователю эффективно решать любые повседневные, творческие и рабочие задачи без лишней воды.";
@@ -996,6 +996,7 @@ function formatStatsRaw(stats, mode) {
     }
     const parts = [];
     if (stats.model) parts.push(`модель: ${stats.model}`);
+    if (stats.auto_attempts && stats.auto_attempts > 1) parts.push(`auto: ${stats.auto_attempts}-я попытка`);
     if (stats.prompt_tokens != null) parts.push(`prompt: ${stats.prompt_tokens}`);
     if (stats.thinking_tokens != null && stats.thinking_tokens > 0) parts.push(`thinking: ${stats.thinking_tokens}`);
     if (stats.completion_tokens != null) parts.push(`completion: ${stats.completion_tokens}`);
@@ -2185,6 +2186,7 @@ async function loadKeyInfo() {
 function modelSupportsVision(id) {
     const p = String(id || "").toLowerCase();
     if (!p) return false;
+    if (isGeminiAutoId(p)) return true;
     const raw = mbFind(id) || mbFindCacheOnly(id);
     if (raw) {
         if (raw.vision != null) return !!raw.vision;
@@ -2894,6 +2896,11 @@ $("#bar").addEventListener("submit", async (e) => {
                 }
                 userAtBottom = checkAtBottom();
                 if (userAtBottom) scrollToBottom();
+            } else if (ev.type === "status") {
+                if (botEl) {
+                    const lbl = botEl.querySelector(".ai-thinking-label");
+                    if (lbl && ev.text) lbl.textContent = String(ev.text);
+                }
             } else if (ev.type === "thinking") {
                 removeThinkingIndicator();
                 thinkingText += ev.text || "";
@@ -3005,6 +3012,7 @@ $("#bar").addEventListener("submit", async (e) => {
                         total_tokens: tt,
                         thinking_tokens: thinking,
                         cached_tokens: cached,
+                        auto_attempts: (ev.auto_mode && Array.isArray(ev.auto_attempts)) ? ev.auto_attempts.length : null,
                     };
                     if (botEl) {
                         botEl.dataset.stats = JSON.stringify(statsObj);
@@ -3144,8 +3152,8 @@ const TOUR_FAKE_FAVORITES = [{
     },
     {
         model_id: "autofree",
-        display_name: "AutoFree",
-        provider: "multiprovider",
+        display_name: "AutoFree (Gemini)",
+        provider: "gemini",
         is_free: true
     },
 ];
@@ -3155,17 +3163,16 @@ const TOUR_FAKE_CACHE = {
         {
             id: "autofree",
             model_id: "autofree",
-            name: "AutoFree",
-            display_name: "AutoFree",
-            provider: "multiprovider",
+            name: "AutoFree (Gemini)",
+            display_name: "AutoFree (Gemini)",
+            provider: "gemini",
             is_free: true,
             context: null,
             mod_in: "text,image",
             mod_out: "text",
             price_prompt: null,
             price_completion: null,
-            description: "Универсальная система, которая автоматически подбирает и подключает самую мощную из доступных бесплатных нейросетей под ваш запрос.",
-            _placeholder: true
+            description: "Автоперебор моделей Gemini от самой сильной к более простой (4.0 -> 3.8 -> 3.5 -> ...). При ошибках лимита, недоступности или перегрузки автоматически переходит к следующей модели."
         },
         {
             id: "gemini/gemini-2.0-flash-exp:free",
@@ -3315,7 +3322,7 @@ function mbSavePingStore() {
 }
 // Клиентский кеш списка моделей (чтобы не грузить 170КБ+ при каждом открытии).
 const MB_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 часов
-const MB_CACHE_VER = 2; // бамп при изменении формата/наполнения списка моделей (сбрасывает старый кеш)
+const MB_CACHE_VER = 3; // бамп при изменении формата/наполнения списка моделей (сбрасывает старый кеш)
 function mbCacheKey(p) {
     return "mb_list_" + MB_CACHE_VER + "_" + p + "_" + (currentUserId || "anon");
 }
@@ -3348,8 +3355,166 @@ function mbSaveListCache(p, models, pinged_at) {
     } catch (e) {}
 }
 
+const GEMINI_AUTO_NON_CHAT_RE = /(?:^|[-_/:])(embedding|text-embedding|aqa|imagen|veo|lyria|genie|banana|image|tts|transcribe|native-audio|audio|speech|voice|live|translate|robotics|computer-use|deep-research|omni|learnlm|bisheng|moderation|embed|video|music|world|dialog|tuning)(?:$|[-_/:0-9])/i;
+const GEMINI_AUTO_ELEMENT_TIERS = {
+    carbon: { score: 88, label: "Carbon" },
+    neon: { score: 80, label: "Neon" },
+    argon: { score: 75, label: "Argon" },
+    helium: { score: 64, label: "Helium" },
+    hydrogen: { score: 60, label: "Hydrogen" },
+};
+
+function isGeminiAutoId(id) {
+    const l = String(id || "").trim().toLowerCase();
+    return l === "autofree" || l === "gemini:auto" || l === "gemini-auto" || l === "auto:gemini";
+}
+
+function stripGeminiPrefixClient(id) {
+    let clean = String(id || "").trim().toLowerCase();
+    if (clean.startsWith("gemini:")) clean = clean.slice(7);
+    if (clean.startsWith("models/")) clean = clean.slice(7);
+    return clean.trim();
+}
+
+function parseGeminiRevClient(rest) {
+    const iso = rest.match(/(?:^|-)(\d{4})-(\d{2})(?:-(\d{2}))?(?:$|-)/);
+    if (iso) return Number(iso[1]) * 10000 + Number(iso[2]) * 100 + Number(iso[3] || 0);
+    const mmYyyy = rest.match(/(?:^|-)(\d{2})-(\d{4})(?:$|-)/);
+    if (mmYyyy) return Number(mmYyyy[2]) * 10000 + Number(mmYyyy[1]) * 100;
+    const mmDd = rest.match(/(?:^|-)(\d{2})-(\d{2})(?:$|-)/);
+    if (mmDd) return Number(mmDd[1]) * 100 + Number(mmDd[2]);
+    const rev = rest.match(/(?:^|-)(\d{3})(?:$|-)/);
+    if (rev) return Number(rev[1]);
+    return 0;
+}
+
+function parseGeminiRankClient(id, meta) {
+    const clean = stripGeminiPrefixClient(id);
+    let rest = clean.startsWith("gemini-") ? clean.slice(7) : clean;
+    let versionMajor = 0;
+    let versionMinor = 0;
+    const verMatch = rest.match(/^(\d+)(?:\.(\d+))?(?:-(.*))?$/);
+    if (verMatch) {
+        versionMajor = Number(verMatch[1]) || 0;
+        versionMinor = Number(verMatch[2] || 0) || 0;
+        rest = verMatch[3] || "";
+    } else {
+        for (const elem of Object.keys(GEMINI_AUTO_ELEMENT_TIERS)) {
+            if (new RegExp("(?:^|-)" + elem + "(?:$|-)").test(rest)) {
+                versionMajor = 4;
+                versionMinor = 0;
+                break;
+            }
+        }
+    }
+    const isLatestAlias = /(?:^|-)latest(?:$|-)/.test(rest);
+    const isExp = /(?:^|-)(exp|experimental)(?:$|-)/.test(rest);
+    const isPreview = /(?:^|-)preview(?:$|-)/.test(rest);
+    const hasCustomTools = /(?:^|-)customtools(?:$|-)/.test(rest);
+    const revisionKey = parseGeminiRevClient(rest);
+    const hasLite = /(?:^|-)lite(?:$|-)|flash-lite/.test(rest);
+    const hasMini = /(?:^|-)(8b|mini)(?:$|-)/.test(rest);
+    const hasNano = /(?:^|-)nano(?:$|-)/.test(rest);
+    const hasFlash = /(?:^|-)flash(?:$|-)/.test(rest);
+    const hasPro = /(?:^|-)pro(?:$|-)/.test(rest);
+    const hasUltra = /(?:^|-)ultra(?:$|-)/.test(rest);
+
+    let tier = 45;
+    let tierLabel = "Standard";
+    let matchedElement = "";
+    for (const elem of Object.keys(GEMINI_AUTO_ELEMENT_TIERS)) {
+        if (new RegExp("(?:^|-)" + elem + "(?:$|-)").test(rest)) {
+            matchedElement = elem;
+            break;
+        }
+    }
+    if (hasUltra) {
+        tier = hasLite ? 65 : 90;
+        tierLabel = hasLite ? "Ultra-Lite" : "Ultra";
+    } else if (matchedElement) {
+        const base = GEMINI_AUTO_ELEMENT_TIERS[matchedElement];
+        tier = base.score - (hasLite ? 25 : 0) - (hasFlash ? 10 : 0);
+        tierLabel = base.label + (hasFlash ? " Flash" : "") + (hasLite ? "-Lite" : "");
+    } else if (hasPro) {
+        tier = hasLite ? 45 : 70;
+        tierLabel = hasLite ? "Pro-Lite" : "Pro";
+    } else if (hasFlash && hasLite) {
+        tier = 20;
+        tierLabel = "Flash-Lite";
+    } else if (hasLite) {
+        tier = 20;
+        tierLabel = "Lite";
+    } else if (hasFlash && hasMini) {
+        tier = 15;
+        tierLabel = "Flash-8B";
+    } else if (hasNano) {
+        tier = 10;
+        tierLabel = "Nano";
+    } else if (hasMini) {
+        tier = 15;
+        tierLabel = "Mini";
+    } else if (hasFlash) {
+        tier = 40;
+        tierLabel = "Flash";
+    } else if (/[a-z]{3,}/.test(rest.replace(/(?:^|-)(latest|exp|experimental|preview|customtools|thinking)(?:$|-)/g, ""))) {
+        tier = 55;
+        tierLabel = "Flagship";
+    }
+
+    let stability = 4;
+    if (isLatestAlias) stability = 0;
+    else if (isExp) stability = 1;
+    else if (revisionKey > 0) stability = 2;
+    else if (isPreview) stability = 3;
+    if (hasCustomTools && stability > 0) stability -= 1;
+
+    return {
+        cleanId: clean,
+        versionMajor: isLatestAlias ? 0 : versionMajor,
+        versionMinor: isLatestAlias ? 0 : versionMinor,
+        tier,
+        tierLabel,
+        stability,
+        revisionKey,
+        context: Number((meta && (meta.context || meta.inputTokenLimit)) || 0) || 0,
+    };
+}
+
+function rankGeminiModelsClient(models) {
+    if (!Array.isArray(models)) return [];
+    const seen = new Set();
+    const list = [];
+    for (let i = 0; i < models.length; i++) {
+        const m = models[i];
+        if (!m) continue;
+        if (m.is_auto_candidate === false) continue;
+        const idStr = typeof m === "string" ? m : (m.model_id || m.id || m.name || "");
+        const clean = stripGeminiPrefixClient(idStr);
+        if (!clean || !clean.startsWith("gemini-") || isGeminiAutoId(clean)) continue;
+        if (GEMINI_AUTO_NON_CHAT_RE.test(clean)) continue;
+        if (seen.has(clean)) continue;
+        seen.add(clean);
+        list.push({ cleanId: clean, rank: parseGeminiRankClient(clean, m) });
+    }
+    list.sort((a, b) => {
+        if (b.rank.versionMajor !== a.rank.versionMajor) return b.rank.versionMajor - a.rank.versionMajor;
+        if (b.rank.versionMinor !== a.rank.versionMinor) return b.rank.versionMinor - a.rank.versionMinor;
+        if (b.rank.tier !== a.rank.tier) return b.rank.tier - a.rank.tier;
+        if (b.rank.stability !== a.rank.stability) return b.rank.stability - a.rank.stability;
+        if (b.rank.revisionKey !== a.rank.revisionKey) return b.rank.revisionKey - a.rank.revisionKey;
+        if (b.rank.context !== a.rank.context) return b.rank.context - a.rank.context;
+        return a.cleanId.localeCompare(b.cleanId);
+    });
+    return list.map((x, idx) => ({
+        cleanId: x.cleanId,
+        auto_rank: idx + 1,
+        auto_tier: x.rank.tierLabel,
+    }));
+}
+
 function mbDetectProvider(id) {
     const l = (id || "").toLowerCase();
+    if (isGeminiAutoId(l)) return "gemini";
     if (l.startsWith("openai:")) return "openai";
     if (
         l.startsWith("gemini:") ||
@@ -3366,27 +3531,27 @@ function mbDetectProvider(id) {
 
 function mbView(m) {
     const id = m.model_id || m.id;
-    // Special handling for autofree (not in any provider cache)
-    if (id === "autofree") {
+    // Special handling for Gemini AutoFree router
+    if (isGeminiAutoId(id)) {
         return {
-            id: "autofree",
-            name: "AutoFree",
-            provider: "multiprovider",
+            id: id || "autofree",
+            name: "AutoFree (Gemini)",
+            provider: "gemini",
             is_free: true,
-            context: null,
+            context: 1048576,
             mod_in: "text,image",
             mod_out: "text",
             price_prompt: null,
             price_completion: null,
             price_cache: null,
             price_unit: "per_token",
-            description: "Универсальная система, которая автоматически подбирает и подключает самую мощную из доступных бесплатных нейросетей под ваш запрос.",
+            description: "Автоперебор доступных моделей Gemini от самой сильной и свежей к более простой (4.0 -> 3.8 -> 3.5 -> ...; внутри версии: Carbon / Neon / Pro -> Flash -> Flash-Lite). Если модель возвращает ошибку лимита (429), недоступности (404) или перегрузки (503), запрос автоматически перенаправляется на следующую.",
             vision: true,
             reasoning: false,
             function_calling: false,
             max_output: null,
             quantization: null,
-            type: "router",
+            type: "text",
             meta: "",
         };
     }
@@ -3534,18 +3699,18 @@ function mbRenderDetail() {
     if (!id) {
         return '<div class="mb-empty">Выбери модель из списка, чтобы увидеть подробности.</div>';
     }
-    const isAutofree = id === "autofree";
+    const isAutofree = isGeminiAutoId(id);
     const raw = mbFind(id);
     const v = mbView(raw || {
         id,
         provider: mbDetectProvider(id)
     });
     const fav = mbIsFav(id);
-    const provider = v.provider || mbDetectProvider(id);
+    const provider = isAutofree ? "gemini" : (v.provider || mbDetectProvider(id));
     const needsKey = !hasProviderKey(provider);
     const providerLabel = PROVIDER_LABELS[provider] || provider;
     const badges = [
-        `<span class="badge prov">${esc(isAutofree ? "МультиПровайдер" : (PROVIDER_LABELS[v.provider] || v.provider))}</span>`,
+        `<span class="badge prov">${esc(isAutofree ? "Gemini · Auto" : (PROVIDER_LABELS[v.provider] || v.provider))}</span>`,
     ];
     badges.push(
         v.is_free ?
@@ -3584,10 +3749,28 @@ function mbRenderDetail() {
             "",
         ].join("");
     const caps = [
+        isAutofree ? `<span class="badge prov"><i data-lucide='layers' class='lucide'></i> Автоперебор</span>` : "",
         v.vision ? `<span class="badge prov"><i data-lucide='eye' class='lucide'></i> Vision</span>` : "",
         v.reasoning ? `<span class="badge prov"><svg class="icon"><use href="#icon-brain"/></svg> Reasoning</span>` : "",
         v.function_calling ? `<span class="badge prov"><i data-lucide='wrench' class='lucide'></i> Functions</span>` : "",
     ].join("");
+    let autoQueueHtml = "";
+    if (isAutofree) {
+        const rankedPreview = rankGeminiModelsClient(mbState.cache.gemini);
+        if (rankedPreview.length > 0) {
+            const limitPreview = 8;
+            const rows = rankedPreview.map((item, idx) => {
+                const extraCls = idx >= limitPreview ? " mb-auto-extra mb-auto-extra-hidden" : "";
+                return `<div class="mb-auto-row${extraCls}"><span class="mb-auto-num">#${item.auto_rank}</span><span class="mb-auto-id">${esc(item.cleanId)}</span><span class="mb-auto-tier">${esc(item.auto_tier)}</span></div>`;
+            }).join("");
+            const toggleBtn = rankedPreview.length > limitPreview
+                ? `<button class="mb-desc-toggle" data-autolist-toggle data-total="${rankedPreview.length}">Показать все (${rankedPreview.length}) ▾</button>`
+                : "";
+            autoQueueHtml = `<div class="mb-auto-queue"><div class="mb-auto-head"><i data-lucide="list-ordered" class="lucide"></i><span>Порядок автоперебора (${rankedPreview.length})</span></div><div class="mb-auto-list">${rows}</div>${toggleBtn}</div>`;
+        } else {
+            autoQueueHtml = `<div class="mb-auto-queue"><div class="mb-auto-head"><i data-lucide="list-ordered" class="lucide"></i><span>Порядок автоперебора</span></div><div class="mb-auto-hint">Список моделей Gemini подгрузится автоматически при запросе или при открытии раздела Gemini FREE.</div></div>`;
+        }
+    }
     const grid = [
         v.type && v.type !== "text" ?
         `<div class="gk">Тип</div><div class="gv">${esc(v.type)}</div>` :
@@ -3604,7 +3787,7 @@ function mbRenderDetail() {
     ].join("") + (v.is_free ? "" : priceRows);
     const active = id === currentModelId;
     const isText = !v.type || v.type === "text";
-    let pickDisabled = active || !isText;
+    let pickDisabled = active || !isText || (isAutofree && needsKey);
     let pickLabel = active ?
         "<i data-lucide='check' class='lucide'></i> Активна" :
         !isText ?
@@ -3612,20 +3795,17 @@ function mbRenderDetail() {
         needsKey ?
         "Добавьте ключ " + esc(providerLabel) :
         "Выбрать";
-    if (isAutofree) {
-        pickDisabled = true;
-        pickLabel = '<i data-lucide="clock" class="lucide"></i> Скоро...';
-    }
     const isRecommended = RECOMMENDED_MODELS.includes(id);
     return `
     <div class="mb-detail-inner">
       <div class="dhead">
-        <div class="dname">${esc(v.name)}${needsKey && !isAutofree ? '<span class="ikey-lock" style="margin-left:8px"><i data-lucide="lock" class="lucide"></i> ' + esc(providerLabel) + '</span>' : ''}</div>
+        <div class="dname">${esc(v.name)}${needsKey ? '<span class="ikey-lock" style="margin-left:8px"><i data-lucide="lock" class="lucide"></i> ' + esc(providerLabel) + '</span>' : ''}</div>
         ${isAdmin ? '<button class="mb-recommend ' + (isRecommended ? 'on' : '') + '" data-recommend="' + esc(id) + '" title="' + (isRecommended ? 'Убрать из рекомендуемых' : 'Добавить в рекомендуемые') + '"><i data-lucide="' + (isRecommended ? 'star' : 'star-off') + '" class="icon"></i></button>' : ''}
         <button class="mb-star ${fav ? "on" : ""}" data-star="${esc(id)}" title="В избранное"><i data-lucide='${fav ? 'star' : 'star-off'}' class="icon"></i></button>
       </div>
       <div class="mb-badges">${badges.join("")}${caps}</div>
       <div class="mb-grid">${grid}</div>
+      ${autoQueueHtml}
       ${v.description ? `<div class="mb-desc mb-desc-hidden" data-desc>${esc(v.description)}</div><button class="mb-desc-toggle" data-desctoggle>Показать описание ▾</button>` : ""}
       <button class="mb-pick" data-pick="${esc(id)}" ${pickDisabled ? "disabled" : ""}>${pickLabel}</button>
     </div>
@@ -3641,17 +3821,16 @@ function mbModelsForGroup(gkey) {
         const autofreeItem = {
             id: "autofree",
             model_id: "autofree",
-            name: "AutoFree",
-            display_name: "AutoFree",
-            provider: "multiprovider",
+            name: "AutoFree (Gemini)",
+            display_name: "AutoFree (Gemini)",
+            provider: "gemini",
             is_free: true,
-            context: null,
+            context: 1048576,
             mod_in: "text,image",
             mod_out: "text",
             price_prompt: null,
             price_completion: null,
-            description: "Универсальная система, которая автоматически подбирает и подключает самую мощную из доступных бесплатных нейросетей под ваш запрос.",
-            _placeholder: true,
+            description: "Автоперебор доступных моделей Gemini от самой сильной и свежей к более простой (4.0 -> 3.8 -> 3.5 -> ...; внутри версии: Carbon / Neon / Pro -> Flash -> Flash-Lite). При ошибках лимита, недоступности или перегрузки автоматически переходит к следующей модели.",
         };
         if (cached.length > 0) return [autofreeItem].concat(cached);
         if (tourActive) return [autofreeItem];
@@ -3753,9 +3932,17 @@ async function mbRenderList() {
                 const provider = m.provider || mbDetectProvider(id);
                 const needsKey = !hasProviderKey(provider);
                 const providerLabel = PROVIDER_LABELS[provider] || provider;
+                const autoBadge = isGeminiAutoId(id) ?
+                    `<span class="ibadges"><span class="mb-mini mb-auto-badge">AUTO</span></span>` :
+                    "";
+                const rankBadge = g.key === "gemini" && m.auto_rank ?
+                    `<span class="ibadges"><span class="mb-mini mb-rank">#${esc(String(m.auto_rank))}</span></span>` :
+                    "";
                 const isRecommended = RECOMMENDED_MODELS.includes(id);
                 html += `<div class="mb-item ${sel} ${act} ${needsKey ? "locked" : ""}" data-id="${esc(id)}">
               <span class="iname">${esc(name)}</span>
+              ${autoBadge}
+              ${rankBadge}
               ${isFreeModel ? '<span class="ibadges"><span class="mb-mini">FREE</span></span>' : ""}
               ${typeBadge}
               ${isAdmin ? '<span class="iadmin"><button class="mb-recommend ' + (isRecommended ? 'on' : '') + '" data-recommend="' + esc(id) + '" title="' + (isRecommended ? 'Убрать из рекомендуемых' : 'Добавить в рекомендуемые') + '"><i data-lucide="' + (isRecommended ? 'star' : 'star-off') + '" class="icon"></i></button></span>' : ""}
@@ -4069,6 +4256,21 @@ $("#mb_search").addEventListener("input", (e) => {
     mbRenderList();
 });
 $("#mb_list").addEventListener("click", async (e) => {
+    const autoToggle = e.target.closest("[data-autolist-toggle]");
+    if (autoToggle) {
+        e.stopPropagation();
+        const queueBox = autoToggle.closest(".mb-auto-queue");
+        if (queueBox) {
+            const extras = aiHubQueryAll(queueBox, ".mb-auto-extra");
+            let nowHidden = false;
+            extras.forEach((row) => {
+                nowHidden = row.classList.toggle("mb-auto-extra-hidden");
+            });
+            const total = autoToggle.getAttribute("data-total") || "";
+            autoToggle.textContent = nowHidden ? `Показать все (${total}) ▾` : "Скрыть лишние ▴";
+        }
+        return;
+    }
     const toggle = e.target.closest("[data-desctoggle]");
     if (toggle) {
         e.stopPropagation();

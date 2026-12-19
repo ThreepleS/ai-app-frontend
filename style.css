@@ -2073,6 +2073,85 @@ textarea {
   font-size: 12px;
   padding: 5px 0 0;
 }
+.mb-mini.mb-auto-badge {
+  background: rgba(79, 140, 255, 0.22);
+  color: #9fc6ff;
+  border: 1px solid rgba(79, 140, 255, 0.38);
+}
+.mb-mini.mb-rank {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font-weight: 700;
+}
+.mb-auto-queue {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--glass);
+  border: 1px solid var(--stroke);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mb-auto-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+.mb-auto-head svg,
+.mb-auto-head i {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+.mb-auto-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mb-auto-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.mb-auto-row.mb-auto-extra-hidden {
+  display: none;
+}
+.mb-auto-num {
+  min-width: 24px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.mb-auto-id {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+.mb-auto-tier {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(79, 140, 255, 0.14);
+  color: #9fc6ff;
+}
+.mb-auto-hint {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
 .mb-pick {
   margin-top: 11px;
   width: 100%;
