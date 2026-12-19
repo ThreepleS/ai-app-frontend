@@ -5,7 +5,7 @@ let queuedAuthError = null;
 let deferredOpenSettings = false;
 
 // Версия билда (инжектится при деплое). Показывается в настройках -> Ещё.
-const APP_VERSION = "20261219_0608";
+const APP_VERSION = "20261219_0632";
 
 // Дефолтный универсальный системный промпт для всех новых пользователей
 const UNIVERSAL_SYSTEM_PROMPT = "Ты — умный, внимательный, эрудированный и универсальный ИИ-ассистент. Отвечай грамотно, вежливо, информативно и строго по существу заданного вопроса. Гибко адаптируй свой стиль под контекст пользователя: если нужен совет — давай ясные и практичные рекомендации, если решение задачи или код — пиши понятное, безопасное и готовое решение, если текст — пиши живо, связно и структурированно. Помогай пользователю эффективно решать любые повседневные, творческие и рабочие задачи без лишней воды.";
@@ -3749,11 +3749,15 @@ function mbRenderDetail() {
             "",
         ].join("");
     const caps = [
+        isAutofree ? `<span class="badge warn mb-test-badge"><i data-lucide='flask-conical' class='lucide'></i> Тестовый режим</span>` : "",
         isAutofree ? `<span class="badge prov"><i data-lucide='layers' class='lucide'></i> Автоперебор</span>` : "",
         v.vision ? `<span class="badge prov"><i data-lucide='eye' class='lucide'></i> Vision</span>` : "",
         v.reasoning ? `<span class="badge prov"><svg class="icon"><use href="#icon-brain"/></svg> Reasoning</span>` : "",
         v.function_calling ? `<span class="badge prov"><i data-lucide='wrench' class='lucide'></i> Functions</span>` : "",
     ].join("");
+    const testNoticeHtml = isAutofree
+        ? `<div class="mb-test-notice"><i data-lucide="flask-conical" class="lucide"></i><span><strong>Тестовый режим.</strong> Функция работает в бета-режиме: каждый запрос идёт строго сверху вниз по списку моделей, поэтому при перегрузке верхних моделей возможны задержки.</span></div>`
+        : "";
     let autoQueueHtml = "";
     if (isAutofree) {
         const rankedPreview = rankGeminiModelsClient(mbState.cache.gemini);
@@ -3804,6 +3808,7 @@ function mbRenderDetail() {
         <button class="mb-star ${fav ? "on" : ""}" data-star="${esc(id)}" title="В избранное"><i data-lucide='${fav ? 'star' : 'star-off'}' class="icon"></i></button>
       </div>
       <div class="mb-badges">${badges.join("")}${caps}</div>
+      ${testNoticeHtml}
       <div class="mb-grid">${grid}</div>
       ${autoQueueHtml}
       ${v.description ? `<div class="mb-desc mb-desc-hidden" data-desc>${esc(v.description)}</div><button class="mb-desc-toggle" data-desctoggle>Показать описание ▾</button>` : ""}
@@ -3933,7 +3938,7 @@ async function mbRenderList() {
                 const needsKey = !hasProviderKey(provider);
                 const providerLabel = PROVIDER_LABELS[provider] || provider;
                 const autoBadge = isGeminiAutoId(id) ?
-                    `<span class="ibadges"><span class="mb-mini mb-auto-badge">AUTO</span></span>` :
+                    `<span class="ibadges"><span class="mb-mini mb-auto-badge">AUTO</span><span class="mb-mini mb-beta-badge">TEST</span></span>` :
                     "";
                 const rankBadge = g.key === "gemini" && m.auto_rank ?
                     `<span class="ibadges"><span class="mb-mini mb-rank">#${esc(String(m.auto_rank))}</span></span>` :

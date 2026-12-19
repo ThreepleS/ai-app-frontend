@@ -2078,6 +2078,45 @@ textarea {
   color: #9fc6ff;
   border: 1px solid rgba(79, 140, 255, 0.38);
 }
+.mb-mini.mb-beta-badge {
+  background: color-mix(in srgb, var(--amber) 18%, transparent);
+  color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
+  margin-left: 4px;
+}
+.badge.mb-test-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid color-mix(in srgb, var(--amber) 38%, transparent);
+}
+.badge.mb-test-badge svg,
+.badge.mb-test-badge i {
+  width: 12px;
+  height: 12px;
+}
+.mb-test-notice {
+  margin-top: 10px;
+  margin-bottom: 2px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  background: color-mix(in srgb, var(--amber) 10%, var(--glass));
+  border: 1px solid color-mix(in srgb, var(--amber) 32%, transparent);
+}
+.mb-test-notice svg,
+.mb-test-notice i {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--amber);
+}
 .mb-mini.mb-rank {
   background: rgba(255, 255, 255, 0.08);
   color: var(--muted);
